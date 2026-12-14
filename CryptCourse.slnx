@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="src/Crypto/Crypto.csproj" />
+  <Project Path="src/Contracts/Contracts.csproj" />
+  <Project Path="src/Server/Server.csproj" />
+  <Project Path="src/Client/Client.csproj" />
+  <Project Path="tests/Tests/Tests.csproj" />
+</Solution>
