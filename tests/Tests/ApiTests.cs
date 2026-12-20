@@ -77,6 +77,62 @@ public sealed class ApiTests
     }
 
     [Test]
+    public async Task CredentialsRespectLengthAndWhitespaceRules()
+    {
+        await StartAsync();
+        using var http = CreateHttpClient();
+        var client = new StorageClient(http);
+
+        foreach (string login in new[] { "", " ", " a", "a ", "a\tb", "a\0b", new string('я', 129) })
+        {
+            Expect(HttpStatusCode.BadRequest, () => client.RegisterAsync(login, Password));
+            Expect(HttpStatusCode.BadRequest, () => client.LoginAsync(login, Password));
+        }
+        foreach (string password in new[] { "", new string('x', 1025), new string('я', 100_000) })
+        {
+            Expect(HttpStatusCode.BadRequest, () => client.RegisterAsync("a", password));
+            Expect(HttpStatusCode.BadRequest, () => client.LoginAsync("a", password));
+        }
+
+        foreach (var (login, password) in new[] { ("a", "1"), ("Иван 🚀", " пароль с пробелами "),
+                     (new string('я', 128), new string('x', 1024)) })
+        {
+            await client.RegisterAsync(login, password);
+            await client.LoginAsync(login, password);
+            Assert.That(await client.ListAsync(), Is.Empty);
+            client.Logout();
+        }
+    }
+
+    [Test]
+    public async Task FileNameLimitsUseUtf8BytesAndDuplicateNamesHaveIndependentIds()
+    {
+        await StartAsync();
+        using var http = CreateHttpClient();
+        var client = new StorageClient(http);
+        await client.RegisterAsync("files", Password);
+        await client.LoginAsync("files", Password);
+
+        foreach (string name in new[] { "", " ", ".", "..", "a.", " a", "a ", "a/b", "a\\b", "a:b",
+                     "a?b", "a*b", "a|b", "a<b", "a>b", "a\"b", "a\nb", new string('я', 128), new string('a', 256) })
+            Expect(HttpStatusCode.BadRequest, () => client.UploadAsync(name, new MemoryStream([1])));
+
+        Assert.That(await client.ListAsync(), Is.Empty);
+        string longest = new string('я', 127) + "a";
+        FileEntry first = await client.UploadAsync(longest, new MemoryStream([1]));
+        FileEntry second = await client.UploadAsync(longest, new MemoryStream([2]));
+        Assert.That(first.Id, Is.Not.EqualTo(second.Id));
+        await client.DeleteAsync(first.Id);
+        Expect(HttpStatusCode.NotFound, () => client.DeleteAsync(first.Id));
+        Assert.That(await client.ListAsync(), Is.EqualTo(new[] { second }));
+        using var copy = new MemoryStream();
+        await client.DownloadAsync(second.Id, copy);
+        Assert.That(copy.ToArray(), Is.EqualTo(new byte[] { 2 }));
+        await client.DeleteAsync(second.Id);
+        Assert.That(Directory.EnumerateFiles(Path.Combine(data, "files")), Is.Empty);
+    }
+
+    [Test]
     public async Task BothAlgorithmsRoundtripAndFilesStayPrivateAcrossRestart()
     {
         await StartAsync();

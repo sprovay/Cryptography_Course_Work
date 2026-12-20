@@ -10,7 +10,21 @@ namespace CryptCourse.Server;
 
 public static class Program
 {
-    public static Task Main(string[] args) => CreateApplication(args).RunAsync();
+    public static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            await CreateApplication(args).RunAsync();
+            return 0;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+            SqliteException or ArgumentException or FormatException or InvalidOperationException or
+            System.Security.Cryptography.CryptographicException)
+        {
+            Console.Error.WriteLine("Ошибка сервера. " + exception.Message);
+            return 1;
+        }
+    }
 
     public static WebApplication CreateApplication(string[] args, TimeProvider? clock = null,
         Action<WebApplicationBuilder>? configure = null)
@@ -63,7 +77,7 @@ public static class Program
 
     private static IResult Register(Credentials credentials, AccountService accounts)
     {
-        if (!AccountService.IsValid(credentials))
+        if (!credentials.IsValid())
             return Error(400, "Введите логин и пароль допустимой длины.");
 
         return accounts.Register(credentials)
@@ -73,7 +87,7 @@ public static class Program
 
     private static IResult Login(Credentials credentials, AccountService accounts)
     {
-        if (!AccountService.IsValid(credentials))
+        if (!credentials.IsValid())
             return Error(400, "Введите логин и пароль допустимой длины.");
 
         var session = accounts.Login(credentials);

@@ -13,7 +13,7 @@ public static class Program
     {
         string address = args.Length == 0 ? "https://localhost:7042" : args[0];
         if (args.Length > 1 || !Uri.TryCreate(address, UriKind.Absolute, out Uri? uri) ||
-            uri.Scheme != Uri.UriSchemeHttps || uri.AbsolutePath != "/" ||
+            uri.Scheme != Uri.UriSchemeHttps || uri.Port == 0 || uri.AbsolutePath != "/" ||
             uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
         {
             Console.Error.WriteLine("Использование: Client [https://адрес:порт]");
@@ -57,11 +57,6 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
                 Console.WriteLine("6. Удалить        7. Выйти из аккаунта");
             }
             Console.WriteLine("0. Закрыть");
-            Console.Write("Выберите действие: ");
-
-            string? choice = Console.ReadLine()?.Trim();
-            if (choice is null or "0")
-                return;
 
             using var cancellation = new CancellationTokenSource();
             void Cancel(object? sender, ConsoleCancelEventArgs args)
@@ -70,9 +65,12 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
                 cancellation.Cancel();
             }
 
-            Console.CancelKeyPress += Cancel;
             try
             {
+                string? choice = Read("Выберите действие: ", 32)?.Trim();
+                if (choice is null or "0")
+                    return;
+                Console.CancelKeyPress += Cancel;
                 await RunActionAsync(choice, cancellation.Token);
             }
             catch (OperationCanceledException)
@@ -128,9 +126,11 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
 
     private async Task AuthenticateAsync(bool register, CancellationToken cancellationToken)
     {
-        string? login = Read("Логин (пустая строка отменяет): ");
+        string? login = Read("Логин (пустая строка отменяет): ", Credentials.MaxLoginLength);
         if (string.IsNullOrWhiteSpace(login))
             return;
+        if (!Credentials.IsValidLogin(login))
+            throw new ArgumentException("Уберите пробелы по краям логина и управляющие символы.");
 
         string? password = ReadSecret("Пароль: ");
         if (string.IsNullOrEmpty(password))
@@ -193,7 +193,7 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
         if (string.IsNullOrWhiteSpace(path))
             return;
 
-        CipherAlgorithm? algorithm = Read("Шифр (1 — RC5, 2 — Serpent, Enter — отмена): ") switch
+        CipherAlgorithm? algorithm = Read("Шифр (1 — RC5, 2 — Serpent, Enter — отмена): ", 32) switch
         {
             "1" => CipherAlgorithm.Rc5,
             "2" => CipherAlgorithm.Serpent,
@@ -289,7 +289,7 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
         if (files.Length == 0)
             return null;
 
-        string? choice = Read("Номер файла (пустая строка отменяет): ");
+        string? choice = Read("Номер файла (пустая строка отменяет): ", 32);
         if (string.IsNullOrWhiteSpace(choice))
             return null;
         if (!int.TryParse(choice, out int index) || index < 1 || index > files.Length)
@@ -304,7 +304,7 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
         for (int i = 0; i < choices.Count; i++)
             Console.WriteLine($"{i + 1}. {choices[i].Label}");
 
-        string? input = Read("Номер (Enter — отмена): ");
+        string? input = Read("Номер (Enter — отмена): ", 32);
         if (string.IsNullOrWhiteSpace(input))
             return null;
         if (!int.TryParse(input, out int index) || index < 1 || index > choices.Count)
@@ -324,21 +324,42 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
         return await FileKey.ReadAsync(path, algorithm, cancellationToken);
     }
 
-    private static bool Confirm(string prompt) => Read(prompt)?.Trim().ToLowerInvariant() is "д" or "да" or "y" or "yes";
+    private static bool Confirm(string prompt) => Read(prompt, 32)?.Trim().ToLowerInvariant() is "д" or "да" or "y" or "yes";
 
-    private static string? Read(string prompt)
+    private static string? Read(string prompt, int limit = 32767)
     {
         Console.Write(prompt);
-        return Console.ReadLine();
+        string? line = Console.IsInputRedirected ? ReadRedirectedLine(limit) : Console.ReadLine();
+        if (line?.Length > limit)
+            throw new ArgumentException($"Слишком длинная строка. Максимум {limit} символов.");
+        if (line?.Contains('\0') == true)
+            throw new ArgumentException("Недопустимый нулевой символ.");
+        return line;
+    }
+
+    private static string? ReadRedirectedLine(int limit)
+    {
+        var line = new StringBuilder();
+        TextReader input = Console.In;
+        int ch;
+        while ((ch = input.Read()) is not (-1 or '\n' or '\r'))
+        {
+            if (line.Length <= limit)
+                line.Append((char)ch);
+        }
+        if (ch == '\r' && input.Peek() == '\n')
+            input.Read();
+        return ch == -1 && line.Length == 0 ? null : line.ToString();
     }
 
     private static string? ReadSecret(string prompt)
     {
         if (Console.IsInputRedirected)
-            return Read(prompt);
+            return Read(prompt, Credentials.MaxPasswordLength);
 
         Console.Write(prompt);
         StringBuilder text = new();
+        long excess = 0;
         while (true)
         {
             ConsoleKeyInfo key = Console.ReadKey(intercept: true);
@@ -346,16 +367,25 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
             {
                 case ConsoleKey.Enter:
                     Console.WriteLine();
+                    if (excess > 0)
+                        throw new ArgumentException($"Пароль длиннее {Credentials.MaxPasswordLength} символов.");
                     return text.ToString();
                 case ConsoleKey.Escape:
                     Console.WriteLine();
                     return null;
+                case ConsoleKey.Backspace when excess > 0:
+                    excess--;
+                    break;
                 case ConsoleKey.Backspace when text.Length > 0:
                     text.Length--;
                     break;
                 default:
-                    if (!char.IsControl(key.KeyChar))
+                    if (char.IsControl(key.KeyChar))
+                        break;
+                    if (text.Length < Credentials.MaxPasswordLength)
                         text.Append(key.KeyChar);
+                    else
+                        excess++;
                     break;
             }
         }

@@ -8,8 +8,8 @@ namespace CryptCourse.Crypto;
 public sealed class Rc5 : IBlockCipher
 {
     private const int Rounds = 12;
-    private const uint P32 = 0xB7E15163; // ODD((e - 2) ^ (2^w)
-    private const uint Q32 = 0x9E3779B9; // ODD(((1 + sqrt(5)) / 2 - 1) ^ (2^w))
+    private const uint P32 = 0xB7E15163; // ODD((e - 2) * (2^w)
+    private const uint Q32 = 0x9E3779B9; // ODD(((1 + sqrt(5)) / 2 - 1) * (2^w))
     private readonly uint[] subkeys = new uint[2 * (Rounds + 1)];
     private bool disposed;
 

@@ -27,11 +27,6 @@ internal sealed class AccountService
         dummyAccount = dummy with { PasswordHash = hasher.HashPassword(dummy, CreateToken()) };
     }
 
-    public static bool IsValid(Credentials request) =>
-        !string.IsNullOrWhiteSpace(request.Login) && request.Login.Length <= 128 &&
-        request.Login == request.Login.Trim() && !request.Login.Any(char.IsControl) &&
-        !string.IsNullOrEmpty(request.Password) && request.Password.Length <= 1024;
-
     public bool Register(Credentials request)
     {
         Account account = new(0, request.Login, "");
