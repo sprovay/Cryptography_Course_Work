@@ -95,6 +95,10 @@ public sealed class CipherTests
             AssertInvalidFile(changed, key);
         }
 
+        byte[] versioned = [.. encrypted[..4], 3, (byte)algorithm, .. encrypted[5..]];
+        using var oldFile = new MemoryStream(versioned);
+        Assert.ThrowsAsync<InvalidDataException>(() => FileCipher.ReadOptionsAsync(oldFile));
+        AssertInvalidFile(versioned, key);
         AssertInvalidFile(encrypted[..^1], key);
     }
 
@@ -141,32 +145,12 @@ public sealed class CipherTests
         string cipherCode = algorithm == CipherAlgorithm.Rc5 ? "52" : "53";
         string container = $"0101{ciphertextHex}{plaintextSize:X2}00000000000000";
         Assert.That(bytes, Is.EqualTo(Convert.FromHexString($"43433332{cipherCode}{container}")));
-        using var oldFile = new MemoryStream(Convert.FromHexString($"4343333203{(byte)algorithm:X2}{container}"));
+        encrypted.Position = 0;
         using var restored = new MemoryStream();
-        await FileCipher.DecryptAsync(oldFile, restored, key);
+        await FileCipher.DecryptAsync(encrypted, restored, key);
         Assert.That(restored.ToArray(), Is.EqualTo(Convert.FromHexString(plaintextHex)));
         bytes[^1] = 1;
         AssertInvalidFile(bytes, key);
-    }
-
-    [TestCase(CipherAlgorithm.Rc5)]
-    [TestCase(CipherAlgorithm.Serpent)]
-    public async Task LegacyHeaderPreservesIvAndDelta(CipherAlgorithm algorithm)
-    {
-        var options = new FileCipherOptions(algorithm, BlockMode.RandomDelta, PaddingScheme.Pkcs7);
-        byte[] key = RandomNumberGenerator.GetBytes(FileCipher.KeySize(algorithm));
-        byte[] plaintext = RandomNumberGenerator.GetBytes(35);
-        using var input = new MemoryStream(plaintext);
-        using var encrypted = new MemoryStream();
-        await FileCipher.EncryptAsync(input, encrypted, options, key);
-
-        byte[] bytes = encrypted.ToArray();
-        byte[] legacy = [.. bytes[..4], 3, (byte)algorithm, .. bytes[5..]];
-        using var oldFile = new MemoryStream(legacy);
-        using var restored = new MemoryStream();
-        Assert.That(await FileCipher.ReadOptionsAsync(oldFile), Is.EqualTo(options));
-        await FileCipher.DecryptAsync(oldFile, restored, key);
-        Assert.That(restored.ToArray(), Is.EqualTo(plaintext));
     }
 
     private static void AssertInvalidFile(byte[] encrypted, byte[] key)

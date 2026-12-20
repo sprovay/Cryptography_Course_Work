@@ -210,13 +210,10 @@ public static class FileCipher
         private static ReadOnlySpan<byte> Magic => "CC32"u8;
         private const byte Rc5Code = (byte)'R';
         private const byte SerpentCode = (byte)'S';
-        private const byte LegacyVersion = 3;
         private const int PrefixSize = 7;
 
-        private int IvOffset => Bytes[4] == LegacyVersion ? PrefixSize + 1 : PrefixSize;
-
-        public ReadOnlySpan<byte> Iv => Bytes.AsSpan(IvOffset, IvSize(Options));
-        public ReadOnlySpan<byte> Delta => Bytes.AsSpan(IvOffset + IvSize(Options));
+        public ReadOnlySpan<byte> Iv => Bytes.AsSpan(PrefixSize, IvSize(Options));
+        public ReadOnlySpan<byte> Delta => Bytes.AsSpan(PrefixSize + IvSize(Options));
 
         public static Header Create(FileCipherOptions options)
         {
@@ -248,25 +245,16 @@ public static class FileCipher
             {
                 Rc5Code => CipherAlgorithm.Rc5,
                 SerpentCode => CipherAlgorithm.Serpent,
-                LegacyVersion => (CipherAlgorithm)prefix[5],
                 _ => throw new InvalidDataException("Неизвестный код шифра или неподдерживаемый формат файла.")
             };
-            if (!Enum.IsDefined(algorithm))
-                throw new InvalidDataException("Неизвестный шифр.");
 
-            if (prefix[4] == LegacyVersion)
-            {
-                Array.Resize(ref prefix, PrefixSize + 1);
-                await source.ReadExactlyAsync(prefix.AsMemory(PrefixSize), cancellationToken);
-            }
-
-            var options = new FileCipherOptions(algorithm, (BlockMode)prefix[^2], (PaddingScheme)prefix[^1]);
+            var options = new FileCipherOptions(algorithm, (BlockMode)prefix[5], (PaddingScheme)prefix[6]);
             if (!Enum.IsDefined(options.Mode) || !Enum.IsDefined(options.Padding))
                 throw new InvalidDataException("Неизвестный режим шифрования или набивка.");
 
-            byte[] bytes = new byte[prefix.Length + IvSize(options) + DeltaSize(options)];
+            byte[] bytes = new byte[PrefixSize + IvSize(options) + DeltaSize(options)];
             prefix.CopyTo(bytes, 0);
-            await source.ReadExactlyAsync(bytes.AsMemory(prefix.Length), cancellationToken);
+            await source.ReadExactlyAsync(bytes.AsMemory(PrefixSize), cancellationToken);
             return new Header(options, bytes);
         }
 
