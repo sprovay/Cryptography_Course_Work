@@ -6,7 +6,7 @@ namespace CryptCourse.Crypto;
 public static class FileCipher
 {
     private const int LengthSize = sizeof(long);
-    private const int BufferSize = 64 * 1024;
+    private const int BufferSize = 64 * 1024; // 64 КиБ чтобы читать файл частями
 
     public static int KeySize(CipherAlgorithm algorithm) => algorithm switch
     {
