@@ -20,6 +20,12 @@ public static class Program
             return 2;
         }
 
+        if (Console.IsInputRedirected)
+        {
+            Console.Error.WriteLine("Запустите клиент в терминале для ввода с клавиатуры.");
+            return 2;
+        }
+
         using var http = new HttpClient { BaseAddress = uri };
         var client = new StorageClient(http);
         await new ConsoleMenu(client, new FileTransfer(client)).RunAsync();
@@ -329,7 +335,7 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
     private static string? Read(string prompt, int limit = 32767)
     {
         Console.Write(prompt);
-        string? line = Console.IsInputRedirected ? ReadRedirectedLine(limit) : Console.ReadLine();
+        string? line = Console.ReadLine();
         if (line?.Length > limit)
             throw new ArgumentException($"Слишком длинная строка. Максимум {limit} символов.");
         if (line?.Contains('\0') == true)
@@ -337,26 +343,8 @@ internal sealed class ConsoleMenu(StorageClient client, FileTransfer transfer)
         return line;
     }
 
-    private static string? ReadRedirectedLine(int limit)
-    {
-        var line = new StringBuilder();
-        TextReader input = Console.In;
-        int ch;
-        while ((ch = input.Read()) is not (-1 or '\n' or '\r'))
-        {
-            if (line.Length <= limit)
-                line.Append((char)ch);
-        }
-        if (ch == '\r' && input.Peek() == '\n')
-            input.Read();
-        return ch == -1 && line.Length == 0 ? null : line.ToString();
-    }
-
     private static string? ReadSecret(string prompt)
     {
-        if (Console.IsInputRedirected)
-            return Read(prompt, Credentials.MaxPasswordLength);
-
         Console.Write(prompt);
         StringBuilder text = new();
         long excess = 0;
